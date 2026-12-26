@@ -17,6 +17,16 @@ say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 warn() { printf '\033[33mwarning:\033[0m %s\n' "$*" >&2; }
 die() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 
+stop_easyeffects() {
+    systemctl --user stop easyeffects.service 2>/dev/null || true
+    pkill -x easyeffects 2>/dev/null || true
+    for _ in $(seq 1 50); do
+        pgrep -x easyeffects >/dev/null 2>&1 || return 0
+        sleep 0.1
+    done
+    return 0
+}
+
 # ---------------------------------------------------------------- checks ----
 say "Checking environment"
 for cmd in pactl python3 systemctl; do
@@ -54,7 +64,6 @@ install_calf_local() {
     local dest="$HOME/.lv2/calf.lv2"
     if [ -f "$dest/manifest.ttl" ] && [ -f "$dest/calf.so" ]; then
         echo "  already installed: $dest"
-        touch "$dest/$CALF_MARKER"
         return 0
     fi
     command -v apt-get >/dev/null && command -v dpkg-deb >/dev/null \
@@ -65,11 +74,11 @@ install_calf_local() {
         rm -rf "$tmp"
         die "could not download calf-plugins (apt-get download). Internet or apt cache is needed, or install it system-wide: sudo apt install calf-plugins"
     fi
-    deb="$(ls "$tmp"/calf-plugins_*.deb 2>/dev/null | head -1)"
+    deb="$(find "$tmp" -maxdepth 1 -type f -name 'calf-plugins_*.deb' -print -quit)"
     [ -n "$deb" ] || { rm -rf "$tmp"; die "calf-plugins package was not downloaded"; }
     dpkg-deb -x "$deb" "$tmp/root"
-    bundle="$(find "$tmp/root" -type d -path '*/lv2/calf.lv2' | head -1)"
-    lib="$(find "$tmp/root" -type f -name 'libcalf.so' | head -1)"
+    bundle="$(find "$tmp/root" -type d -path '*/lv2/calf.lv2' -print -quit)"
+    lib="$(find "$tmp/root" -type f -name 'libcalf.so' -print -quit)"
     if [ -z "$bundle" ] || [ -z "$lib" ]; then
         rm -rf "$tmp"
         die "Calf LV2 bundle not found inside the calf-plugins package"
@@ -79,6 +88,11 @@ install_calf_local() {
     cp -r "$bundle" "$dest"
     rm -f "$dest/calf.so" "$dest/calflv2gui.so"
     cp "$lib" "$dest/calf.so"
+    if ldd "$dest/calf.so" 2>/dev/null | grep -q 'not found'; then
+        ldd "$dest/calf.so" 2>/dev/null | grep 'not found' >&2 || true
+        rm -rf "$tmp"
+        die "Calf LV2 is missing shared libraries (see above). Install them or run: sudo apt install calf-plugins"
+    fi
     touch "$dest/$CALF_MARKER"
     rm -rf "$tmp"
     echo "  installed locally (no sudo): $dest"
@@ -140,6 +154,22 @@ for line in out.splitlines():
             if m:
                 cur["ports"].append(m.group(2))
 
+# Remove our own rules written by earlier runs, so rules for absent devices do
+# not linger.
+ours = {speaker_preset, hp_preset}
+if os.path.isdir(autoload_dir):
+    for fn in os.listdir(autoload_dir):
+        if not fn.endswith(".json"):
+            continue
+        fp = os.path.join(autoload_dir, fn)
+        try:
+            with open(fp) as f:
+                data = json.load(f)
+        except Exception:
+            continue
+        if data.get("preset-name") in ours:
+            os.remove(fp)
+
 written = 0
 for sk in sinks:
     name = sk["name"]
@@ -158,7 +188,9 @@ for sk in sinks:
             if p in ("Headphones", "Speakers", "Speaker", "Headset"):
                 rules[p] = hp_preset
     for route, preset in rules.items():
-        path = os.path.join(autoload_dir, f"{name}:{route}.json")
+        safe_name = name.replace("/", "_")
+        safe_route = route.replace("/", "_")
+        path = os.path.join(autoload_dir, f"{safe_name}:{safe_route}.json")
         with open(path, "w") as f:
             json.dump(
                 {
@@ -182,8 +214,7 @@ PY
 # EasyEffects must be stopped while we edit easyeffectsrc: on exit it saves
 # its in-memory settings and would overwrite our changes.
 say "EasyEffects settings (processAllOutputs + fallback)"
-pkill -x easyeffects 2>/dev/null || true
-sleep 1
+stop_easyeffects
 python3 - "$DB_DIR/easyeffectsrc" "$HEADPHONE_PRESET" <<'PY'
 import pathlib
 import sys

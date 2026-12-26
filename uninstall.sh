@@ -34,13 +34,19 @@ say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 say "Stopping and removing the service"
 systemctl --user disable --now "$UNIT_NAME" >/dev/null 2>&1 || true
 pkill -x easyeffects 2>/dev/null || true
+# EasyEffects saves its settings on exit; wait until the process is gone
+# before editing easyeffectsrc below.
+for _ in $(seq 1 50); do
+    pgrep -x easyeffects >/dev/null 2>&1 || break
+    sleep 0.1
+done
 rm -f "$UNIT_DIR/$UNIT_NAME"
 for d in "$UNIT_DIR"/*.wants; do
     if [ -L "$d/$UNIT_NAME" ]; then
         rm -f "$d/$UNIT_NAME"
     fi
 done
-systemctl --user daemon-reload
+systemctl --user daemon-reload 2>/dev/null || true
 echo "  removed $UNIT_NAME"
 
 say "Removing presets and autoload rules"

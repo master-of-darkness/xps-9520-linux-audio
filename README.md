@@ -9,9 +9,10 @@ Tested with: Ubuntu 26.04, KDE Plasma/Wayland, PipeWire 1.6.2, WirePlumber
 
 ## Requirements
 
-- PipeWire + WirePlumber, EasyEffects 8.x
-- python3, pactl, pw-play, parec
-- apt-get + dpkg-deb if Calf LV2 is not installed system-wide
+- PipeWire + WirePlumber, EasyEffects 8.x, systemd user session
+- python3, pactl
+- apt-get + dpkg-deb if Calf LV2 is not installed system-wide (Calf runtime
+  libraries must already be present; otherwise `sudo apt install calf-plugins`)
 
 ## Install
 
@@ -20,15 +21,19 @@ cd xps-9520-linux-audio
 ./install.sh
 ```
 
-Runs as user, no sudo. Installs:
+Runs as user, no sudo. Stops any running EasyEffects process, then installs:
 
 - `presets/XPS15-MaxxBass.json` and `presets/Blank.json` into
   `~/.local/share/easyeffects/output/`
-- autoload rules: Speakers -> `XPS15-MaxxBass`, other outputs -> `Blank`
+- autoload rules for detected devices: Speakers -> `XPS15-MaxxBass`,
+  headphones and other sink routes -> `Blank`
+- EasyEffects settings in `~/.config/easyeffects/db/easyeffectsrc`:
+  `processAllOutputs=true`, output autoload fallback enabled with preset `Blank`
 - systemd user unit `~/.config/systemd/user/easyeffects.service`
 - Calf LV2 into `~/.lv2/calf.lv2` if missing system-wide
 
-Select Built-in Audio Analog Stereo (Speakers) in sound settings. Verify:
+Select Built-in Audio Analog Stereo (Speakers port) as the output device in
+sound settings. Verify:
 
 ```bash
 easyeffects -a output
@@ -44,9 +49,9 @@ easyeffects -l XPS15-MaxxBass     # tuned preset
 Preset file: `~/.local/share/easyeffects/output/XPS15-MaxxBass.json`.
 Apply changes with `systemctl --user restart easyeffects`.
 
-| Change | Where |
+| Change | Where (current -> suggested) |
 |---|---|
-| Bass level | EQ 121 Hz / 160 Hz gain, Bass Enhancer `amount` (11 dB) |
+| Bass level | EQ 121 Hz / 160 Hz gain, Bass Enhancer `amount` (5.3 dB) |
 | Highs | `limiter.threshold` (-2 -> -3 dB), EQ hi-shelf 10.9 kHz (+2.52 -> +1.5 dB) |
 | Volume | `equalizer.output-gain` (-3 dB) |
 
@@ -56,12 +61,13 @@ Source: Windows partition, read-only. Waves MaxxAudio Pro for Dell 2022
 5.0.59.0 (Waves APO 8.2.0.16933).
 
 - `MaxxAudio_Data.cab` in DriverStore is encrypted. Decrypted copy found in
-  `C:\Users\alex\AppData\Local\Temp\MaxxAudio_Data.cab`: 299 `.mps` presets in
-  BPAM format. Wrote a parser for chunks, objects and param IDs.
+  `C:\Users\<user>\AppData\Local\Temp\MaxxAudio_Data.cab`: 299 files, including
+  285 `.mps` presets in BPAM format. Wrote a parser for chunks, objects and
+  param IDs.
 - `DeployTable.ini`: `SUBSYS_10280B19` -> `Fiorano_ADL_MAPro11_DSP_{MFX,EFX,SFX}_Render.mps`.
 - Live values from registry: Speakers endpoint `{6c376d7a...}`,
-  `FxProperties`. MFX `Default` object, 1087 of 1095 params match. No user
-  tweaks, NX 3D off.
+  `FxProperties`. MFX `Default` object, 1088 of 1095 ids match (runtime trims).
+  No user tweaks, NX 3D off.
 - MFX EQ, 9 active biquads, copied 1:1:
 
 | Type | Freq | Gain | Q |
@@ -81,12 +87,17 @@ Source: Windows partition, read-only. Waves MaxxAudio Pro for Dell 2022
   `INTENSITY` 29, `FREQUENCY` 62.8 Hz, `BYPASS` 1, ratios 0.46 / 0.59 / 3.16 /
   11.16 / 0.18, `AMOUNT` 1.0, `WIDEBAND` 1. Disabled in EFX, SFX, second MFX
   and `Master Off`.
-- MaxxBass -> Calf Bass Enhancer: `amount` 11 dB, `harmonics` 3.0, `scope`
-  198.4 Hz, `floor` 28.9 Hz, input/output gain -6 / +6 dB.
-- Waves leveler and limiter params are not named in the binary: replaced with
-  multiband compressor + limiter.
-- Not used: EFX speaker protection (hollow mids, likely a detector, not
-  playback EQ), NX 3D (off on Windows), Realtek EFX (not reversed).
+- MaxxBass -> Calf Bass Enhancer (heuristic): `amount` 5.3 dB, `harmonics` 8.5,
+  `scope` 198.4 Hz (= 62.8 x 3.16), `floor` 28.9 Hz (= 62.8 x 0.46),
+  input/output gain -6 / +6 dB.
+- Other blocks active in live MFX are not modeled: MaxxHF (intensity 29, 15.2
+  kHz), Maxx3D stereo (intensity 12), MaxxVolume/leveler (curve 2, threshold
+  -18 dB, attack 781 ms, release 2001 ms) + compressor (ratio 4.08, threshold
+  -12 dB, attack 88 ms, release 577 ms), 8-band dynamics, SmartAmp, Varislope
+  Xover. The multiband compressor and limiter in the preset are approximations.
+- Not used: EFX speaker protection banks (made mids hollow when applied as
+  playback EQ; excluded by ear), NX 3D (off on Windows), Realtek EFX layer (not
+  reversed).
 
 ## Files
 
@@ -100,6 +111,6 @@ Source: Windows partition, read-only. Waves MaxxAudio Pro for Dell 2022
 ## Uninstall
 
 ```bash
-./uninstall.sh                 # remove service, presets, autoload rules
-./uninstall.sh --remove-calf   # also remove ~/.lv2/calf.lv2
+./uninstall.sh                 # remove service, presets, autoload rules; reset processAllOutputs and fallback
+./uninstall.sh --remove-calf   # also remove ~/.lv2/calf.lv2 if installed by this repo
 ```
