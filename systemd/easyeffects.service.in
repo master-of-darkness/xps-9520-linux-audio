@@ -1,0 +1,23 @@
+[Unit]
+Description=Easy Effects speaker DSP chain (Dell XPS 15 9520)
+Documentation=https://github.com/wwmm/easyeffects
+# WirePlumber must have created the ALSA devices before EasyEffects starts,
+# otherwise preset autoloading has no route to match.
+After=pipewire.service wireplumber.service pipewire-pulse.service
+Wants=pipewire.service wireplumber.service
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+# --service-mode keeps the app alive when the window is closed.
+# --hide-window stops a window from appearing at login.
+ExecStart=@EXECUTABLE@ --service-mode --hide-window
+# Calf LV2 (Bass Enhancer / Stereo Tools) lives in ~/.lv2 when it is not
+# installed system-wide, and lilv does not expand "~" in its search path.
+Environment=LV2_PATH=@LV2_PATH@
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=10
+
+[Install]
+WantedBy=graphical-session.target
